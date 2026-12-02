@@ -1,4 +1,4 @@
-# CI — type checking e testes
+# CI — lint, formatação, type checking strict, schema, receitas jq, wheel e testes com cobertura
 name: CI
 
 on:
@@ -7,21 +7,24 @@ on:
   pull_request:
 
 permissions:
-  contents: read           # necessário para o checkout clonar o repo privado
+  contents: read
 
 concurrency:
-  group: ci
-  cancel-in-progress: false
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout do código
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Instalar uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
 
       - name: Sincronizar dependências (travadas no lockfile)
         run: uv sync --frozen --dev
@@ -32,8 +35,31 @@ jobs:
       - name: Formatação com ruff
         run: uv run ruff format --check .
 
-      - name: Type checking com mypy
+      - name: Type checking strict com mypy
         run: uv run mypy .
 
-      - name: Testes com pytest
-        run: uv run pytest
+      - name: Testes com pytest, validação de receitas jq e cobertura mínima (>= 90%)
+        env:
+          REQUIRE_JQ: "1"
+        run: uv run pytest --cov=emr_instances --cov-report=term-missing --cov-fail-under=90
+
+      - name: Verificar empacotamento do wheel (JSON Schema v4 e py.typed)
+        run: |
+          set -euo pipefail
+          uv build --wheel --out-dir /tmp/dist
+          uv run python - <<'PY'
+          import zipfile
+          from pathlib import Path
+
+          wheels = list(Path("/tmp/dist").glob("*.whl"))
+          assert len(wheels) == 1, f"Esperado 1 wheel, encontrados: {wheels}"
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = set(zf.namelist())
+          required = {
+              "emr_instances/py.typed",
+              "emr_instances/schemas/instances.v4.schema.json",
+          }
+          missing = required - names
+          assert not missing, f"Arquivos obrigatórios ausentes no wheel: {missing}"
+          print(f"Wheel OK ({wheels[0].name}): {len(names)} arquivos empacotados.")
+          PY

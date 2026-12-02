@@ -9,12 +9,17 @@ bem mais estável de ler que o HTML.
 from __future__ import annotations
 
 import logging
+import math
 import re
 
 import requests
 
-from emr_instances.errors import SourceFormatError
+from emr_instances.config import HTTP_TIMEOUT_SECONDS
+from emr_instances.errors import SourceFetchError, SourceFormatError
+from emr_instances.http import build_http_session
 from emr_instances.models import YarnDefaults
+
+__all__ = ["YARN_DOC_URL", "parse_yarn_defaults", "yarn_defaults"]
 
 logger = logging.getLogger(__name__)
 
@@ -40,13 +45,8 @@ def parse_yarn_defaults(markdown: str) -> dict[str, YarnDefaults]:
     """Extrai {instance_type: YarnDefaults} do Markdown da página.
 
     Só a coluna de valor padrão é lida; a coluna "com HBase" é ignorada. Um tipo
-    sem a linha do NodeManager é descartado, porque sem ela o registro não teria
-    o campo que justifica a coleta; a falta aparece na cobertura.
-
-    O que mostra que a página não é a esperada levanta SourceFormatError, para a
-    coleta falhar em vez de publicar valor errado: cabeçalho cuja primeira coluna
-    de valor não é a padrão (lê-la traria os valores "com HBase") e valor que não
-    é número numa das três propriedades usadas.
+    sem a linha do NodeManager é descartado. Qualquer desvio estrutural levanta
+    `SourceFormatError`.
     """
     defaults: dict[str, YarnDefaults] = {}
     current: str | None = None
@@ -88,33 +88,49 @@ def parse_yarn_defaults(markdown: str) -> dict[str, YarnDefaults]:
 
 
 def _megabytes(instance_type: str, name: str, value: str) -> int:
-    """Valor da coluna padrão em MB inteiros.
+    """Valor da coluna padrão em MB inteiros estritamente positivos.
 
     A página usa inteiros e, em pelo menos um tipo (is4gen.xlarge, `17572.12`),
-    decimal; os dois valem. Qualquer outra coisa é formato novo.
+    decimal; os dois valem. Valores não finitos, zero ou negativos indicam
+    mudança ou corrupção de formato.
     """
     try:
-        return round(float(value))
-    except (ValueError, OverflowError):
+        parsed = float(value)
+    except ValueError:
         raise SourceFormatError(
             f"{name} de {instance_type} não é número: {value!r}"
         ) from None
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise SourceFormatError(
+            f"{name} de {instance_type} deve ser positivo e finito: {value!r}"
+        )
+    return round(parsed)
 
 
-def yarn_defaults() -> dict[str, YarnDefaults]:
+def yarn_defaults(
+    *,
+    session: requests.Session | None = None,
+    timeout: float = HTTP_TIMEOUT_SECONDS,
+) -> dict[str, YarnDefaults]:
     """Baixa a página e devolve os padrões de YARN por tipo de instância.
 
-    Página fora do ar devolve vazio, e a falta derruba a coleta na checagem de
-    cobertura. Página no ar sem nenhuma tabela reconhecida levanta
-    SourceFormatError, como as anomalias que o parser encontra: nos dois casos a
-    coleta falha e o workflow fica vermelho, em vez de publicar nulos.
+    Usa sessão HTTP com retry exponencial. Erro de rede/HTTP levanta
+    `SourceFetchError`; página sem nenhuma tabela reconhecida levanta
+    `SourceFormatError`.
     """
+    owns_session = session is None
+    http = session or build_http_session()
     try:
-        response = requests.get(YARN_DOC_URL, timeout=30)
+        response = http.get(YARN_DOC_URL, timeout=timeout)
         response.raise_for_status()
-    except requests.RequestException as e:
-        logger.warning(f"Erro ao buscar a página Task configuration do EMR: {e}")
-        return {}
+    except requests.RequestException as exc:
+        raise SourceFetchError(
+            f"Erro ao buscar a página Task configuration do EMR ({YARN_DOC_URL}): {exc}"
+        ) from exc
+    finally:
+        if owns_session:
+            http.close()
+
     defaults = parse_yarn_defaults(response.text)
     if not defaults:
         raise SourceFormatError(
