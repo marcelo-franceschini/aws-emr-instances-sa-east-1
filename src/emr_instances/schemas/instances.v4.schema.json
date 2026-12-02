@@ -1,0 +1,658 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/marcelo-franceschini/aws-emr-instances-sa-east-1/master/src/emr_instances/schemas/instances.v4.schema.json",
+  "title": "EMR Instances Catalog (Schema v4)",
+  "type": "object",
+  "description": "Catálogo das instâncias suportadas pelo Amazon EMR numa região AWS, gerado pelo `emr-collect`. Todas as chaves de todos os objetos estão sempre presentes: dado ausente vem como `null` e lista vazia vem como `[]`.",
+  "properties": {
+    "region": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Região AWS coletada (padrão: `sa-east-1`)"
+    },
+    "release_label": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Release do EMR que define o universo de tipos (ex.: `emr-7.14.0`)"
+    },
+    "schema_version": {
+      "const": 4,
+      "description": "Versão do formato deste arquivo"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Instante em que o arquivo foi montado, em ISO 8601 com fuso UTC"
+    },
+    "az_map": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Mapa `{nome_az_na_conta: az_id_canonico}` da região coletada, ordenado por `az_id`"
+    },
+    "ebs_gp3_usd_per_gb_month": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "description": "Preço de referência do volume EBS gp3 na região em USD por GB-mês, para quantificar custo de shuffle em instâncias EBS-only"
+    },
+    "instance_count": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Número de registros em `instances`"
+    },
+    "instances": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/InstanceRecord" },
+      "description": "Um registro por tipo suportado pelo release, em ordem alfabética de `instance_type`"
+    }
+  },
+  "required": [
+    "region",
+    "release_label",
+    "schema_version",
+    "generated_at",
+    "az_map",
+    "ebs_gp3_usd_per_gb_month",
+    "instance_count",
+    "instances"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "AvailabilityZoneRef": {
+      "type": "object",
+      "description": "Par nome da AZ na conta coletora e ID canônico global da AZ física",
+      "properties": {
+        "az": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Nome da AZ na conta que executou a coleta"
+        },
+        "az_id": {
+          "type": ["string", "null"],
+          "description": "ID canônico da AZ, idêntico em todas as contas AWS (ex.: `sae1-az1`)"
+        }
+      },
+      "required": ["az", "az_id"],
+      "additionalProperties": false
+    },
+    "InstanceRecord": {
+      "type": "object",
+      "description": "Um tipo de instância suportado pelo release do EMR",
+      "properties": {
+        "instance_type": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Tipo de instância, chave do registro (ex.: `r8gd.4xlarge`)"
+        },
+        "static": {
+          "$ref": "#/$defs/StaticSpec",
+          "description": "Hardware e catálogo estável"
+        },
+        "pricing": {
+          "$ref": "#/$defs/PricingSpec",
+          "description": "Preços da coleta"
+        },
+        "emr_yarn": {
+          "anyOf": [{ "$ref": "#/$defs/YarnDefaults" }, { "type": "null" }],
+          "description": "Padrões de YARN da documentação do EMR, ou `null` quando o tipo ainda não está listado"
+        },
+        "derived": {
+          "$ref": "#/$defs/DerivedSpec",
+          "description": "Razões, overheads e custos unitários calculados"
+        }
+      },
+      "required": ["instance_type", "static", "pricing", "emr_yarn", "derived"],
+      "additionalProperties": false
+    },
+    "StaticSpec": {
+      "type": "object",
+      "description": "Hardware e catálogo do tipo, combinando EMR, EC2 e Price List",
+      "properties": {
+        "instance_family": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Prefixo da família da instância (ex.: `r8gd`), útil para diversificação de Instance Fleets via `jq group_by`"
+        },
+        "family_generation": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Geração numérica extraída da família (ex.: `8` em `r8gd`, `7` em `r7i`), útil para filtrar gerações recentes sem regex"
+        },
+        "instance_size": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "Porte da instância após o ponto (ex.: `4xlarge`, `metal`)"
+        },
+        "vcpu": {
+          "type": ["integer", "null"],
+          "description": "vCPUs padrão (`VCpuInfo.DefaultVCpus`)"
+        },
+        "cores": {
+          "type": ["integer", "null"],
+          "description": "Núcleos físicos padrão (`VCpuInfo.DefaultCores`)"
+        },
+        "threads_per_core": {
+          "type": ["integer", "null"],
+          "description": "Threads por núcleo (`VCpuInfo.DefaultThreadsPerCore`)"
+        },
+        "smt_enabled": {
+          "type": ["boolean", "null"],
+          "description": "`true` quando `threads_per_core > 1` (SMT/Hyper-Threading ativo); `false` em Graviton/ARM ou x86 1:1"
+        },
+        "memory_gb_emr": {
+          "type": ["number", "null"],
+          "description": "Memória informada pelo EMR (`ListSupportedInstanceTypes.MemoryGB`), com 2 casas"
+        },
+        "memory_gb_hardware": {
+          "type": ["number", "null"],
+          "description": "Memória física em GiB (`MemoryInfo.SizeInMiB / 1024`, com 2 casas)"
+        },
+        "architecture": {
+          "enum": ["arm64", "arm64_mac", "i386", "x86_64", "x86_64_mac", null],
+          "description": "Arquitetura principal escolhida de `ProcessorInfo.SupportedArchitectures`"
+        },
+        "processor_manufacturer": {
+          "type": ["string", "null"],
+          "description": "Fabricante do processador segundo o EC2 (`AWS`, `Intel`, `AMD`)"
+        },
+        "processor_name": {
+          "type": ["string", "null"],
+          "description": "Nome comercial do processador segundo a Price List"
+        },
+        "clock_ghz_sustained": {
+          "type": ["number", "null"],
+          "description": "Clock sustentado em GHz (`ProcessorInfo.SustainedClockSpeedInGhz`)"
+        },
+        "family_category": {
+          "type": ["string", "null"],
+          "description": "Categoria da família segundo a Price List (ex.: `Memory optimized`)"
+        },
+        "family_id_emr": {
+          "type": ["string", "null"],
+          "description": "Família segundo o EMR (`InstanceFamilyId`)"
+        },
+        "emr_ebs_storage_only": {
+          "type": ["boolean", "null"],
+          "description": "Flag `EbsStorageOnly` retornada por `emr:ListSupportedInstanceTypes`"
+        },
+        "emr_is_64_bits_only": {
+          "type": ["boolean", "null"],
+          "description": "Flag `Is64BitsOnly` retornada por `emr:ListSupportedInstanceTypes`"
+        },
+        "current_generation": {
+          "type": ["boolean", "null"],
+          "description": "Se o EC2 marca o tipo como geração atual"
+        },
+        "bare_metal": {
+          "type": ["boolean", "null"],
+          "description": "Se o tipo é bare metal"
+        },
+        "hypervisor": {
+          "enum": ["nitro", "xen", null],
+          "description": "Hypervisor do tipo"
+        },
+        "burstable_performance": {
+          "type": ["boolean", "null"],
+          "description": "Se o tipo usa créditos de CPU"
+        },
+        "normalization_factor": {
+          "type": ["number", "null"],
+          "description": "Fator de normalização de tamanho (`normalizationSizeFactor`), útil como `WeightedCapacity` em Instance Fleets"
+        },
+        "supports_spot": {
+          "type": ["boolean", "null"],
+          "description": "Se `SupportedUsageClasses` inclui `spot`"
+        },
+        "availability_zones": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AvailabilityZoneRef" },
+          "description": "AZs que ofertam o tipo, com `az` e `az_id` pareados e ordenados por `az_id`"
+        },
+        "storage": {
+          "$ref": "#/$defs/StorageSpec",
+          "description": "Disco local (instance store)"
+        },
+        "ebs": {
+          "$ref": "#/$defs/EbsSpec",
+          "description": "Banda e IOPS de EBS"
+        },
+        "network": {
+          "$ref": "#/$defs/NetworkSpec",
+          "description": "Rede"
+        },
+        "gpu": {
+          "anyOf": [{ "$ref": "#/$defs/GpuSpec" }, { "type": "null" }],
+          "description": "GPU, ou `null` quando não há GPU"
+        }
+      },
+      "required": [
+        "instance_family",
+        "family_generation",
+        "instance_size",
+        "vcpu",
+        "cores",
+        "threads_per_core",
+        "smt_enabled",
+        "memory_gb_emr",
+        "memory_gb_hardware",
+        "architecture",
+        "processor_manufacturer",
+        "processor_name",
+        "clock_ghz_sustained",
+        "family_category",
+        "family_id_emr",
+        "emr_ebs_storage_only",
+        "emr_is_64_bits_only",
+        "current_generation",
+        "bare_metal",
+        "hypervisor",
+        "burstable_performance",
+        "normalization_factor",
+        "supports_spot",
+        "availability_zones",
+        "storage",
+        "ebs",
+        "network",
+        "gpu"
+      ],
+      "additionalProperties": false
+    },
+    "StorageSpec": {
+      "type": "object",
+      "description": "Disco local (instance store) segundo o EC2",
+      "properties": {
+        "ebs_only": {
+          "type": ["boolean", "null"],
+          "description": "`true` quando o tipo não tem disco local"
+        },
+        "local_nvme_ssd": {
+          "type": ["boolean", "null"],
+          "description": "`true` quando possui SSD NVMe local pronto para shuffle/spill sem custo extra de EBS"
+        },
+        "total_gb": {
+          "type": ["integer", "null"],
+          "description": "Capacidade total de disco local em GB"
+        },
+        "nvme": {
+          "enum": ["required", "supported", "unsupported", null],
+          "description": "Suporte a NVMe no disco local"
+        },
+        "disks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DiskSpec" },
+          "description": "Grupos de discos locais"
+        }
+      },
+      "required": ["ebs_only", "local_nvme_ssd", "total_gb", "nvme", "disks"],
+      "additionalProperties": false
+    },
+    "DiskSpec": {
+      "type": "object",
+      "description": "Um grupo homogêneo de discos locais",
+      "properties": {
+        "count": {
+          "type": ["integer", "null"],
+          "description": "Quantidade de discos no grupo"
+        },
+        "size_gb": {
+          "type": ["integer", "null"],
+          "description": "Tamanho de cada disco em GB"
+        },
+        "type": {
+          "enum": ["hdd", "ssd", null],
+          "description": "Tipo de mídia"
+        }
+      },
+      "required": ["count", "size_gb", "type"],
+      "additionalProperties": false
+    },
+    "EbsSpec": {
+      "type": "object",
+      "description": "Capacidade de EBS do tipo",
+      "properties": {
+        "baseline_mbps": {
+          "type": ["integer", "null"],
+          "description": "Banda sustentada de EBS em Mbps"
+        },
+        "maximum_mbps": {
+          "type": ["integer", "null"],
+          "description": "Banda de pico de EBS em Mbps"
+        },
+        "baseline_iops": {
+          "type": ["integer", "null"],
+          "description": "IOPS sustentado de EBS"
+        },
+        "maximum_iops": {
+          "type": ["integer", "null"],
+          "description": "IOPS de pico de EBS"
+        },
+        "burstable": {
+          "type": ["boolean", "null"],
+          "description": "`maximum_mbps > baseline_mbps`"
+        },
+        "nvme": {
+          "enum": ["required", "supported", "unsupported", null],
+          "description": "Suporte a NVMe nos volumes EBS"
+        },
+        "optimized_by_default": {
+          "type": ["boolean", "null"],
+          "description": "Se o EMR ativa EBS otimizado por padrão"
+        }
+      },
+      "required": [
+        "baseline_mbps",
+        "maximum_mbps",
+        "baseline_iops",
+        "maximum_iops",
+        "burstable",
+        "nvme",
+        "optimized_by_default"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkSpec": {
+      "type": "object",
+      "description": "Capacidade de rede da placa padrão",
+      "properties": {
+        "baseline_gbps": {
+          "type": ["number", "null"],
+          "description": "Banda sustentada em Gbps"
+        },
+        "peak_gbps": {
+          "type": ["number", "null"],
+          "description": "Banda de pico em Gbps"
+        },
+        "burstable": {
+          "type": ["boolean", "null"],
+          "description": "`peak_gbps > baseline_gbps`"
+        },
+        "max_interfaces": {
+          "type": ["integer", "null"],
+          "description": "Máximo de interfaces de rede (ENIs)"
+        },
+        "ena": {
+          "enum": ["required", "supported", "unsupported", null],
+          "description": "Suporte a ENA"
+        },
+        "efa": {
+          "type": ["boolean", "null"],
+          "description": "Suporte a EFA"
+        }
+      },
+      "required": [
+        "baseline_gbps",
+        "peak_gbps",
+        "burstable",
+        "max_interfaces",
+        "ena",
+        "efa"
+      ],
+      "additionalProperties": false
+    },
+    "GpuSpec": {
+      "type": "object",
+      "description": "Especificação da GPU da instância",
+      "properties": {
+        "name": {
+          "type": ["string", "null"],
+          "description": "Modelo da GPU"
+        },
+        "manufacturer": {
+          "type": ["string", "null"],
+          "description": "Fabricante da GPU"
+        },
+        "count": {
+          "type": ["integer", "null"],
+          "description": "Quantidade de GPUs"
+        },
+        "memory_total_gb": {
+          "type": ["number", "null"],
+          "description": "Memória total de GPU em GiB"
+        }
+      },
+      "required": ["name", "manufacturer", "count", "memory_total_gb"],
+      "additionalProperties": false
+    },
+    "PricingSpec": {
+      "type": "object",
+      "description": "Preços da coleta, em USD/hora, para Linux",
+      "properties": {
+        "as_of": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Instante de referência da coleta e fim da janela spot (UTC ISO 8601)"
+        },
+        "on_demand_usd_hour": {
+          "type": ["number", "null"],
+          "description": "Preço on-demand do EC2 (Linux, Shared, AWS Region, RunInstances)"
+        },
+        "emr_fee_usd_hour": {
+          "type": ["number", "null"],
+          "description": "Taxa horária do Amazon EMR cobrada além do EC2 (On-Demand e Spot)"
+        },
+        "spot": {
+          "anyOf": [{ "$ref": "#/$defs/SpotInfo" }, { "type": "null" }],
+          "description": "Menor preço spot vigente entre as AZs (empate: menor P95, depois menor `az_id`)"
+        },
+        "spot_by_az": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SpotAzStats" },
+          "description": "Estatísticas spot por AZ, ordenadas por `az_id` canônico"
+        },
+        "spot_interruption": {
+          "anyOf": [{ "$ref": "#/$defs/SpotInterruption" }, { "type": "null" }],
+          "description": "Dados do Spot Bid Advisor para Linux na região"
+        }
+      },
+      "required": [
+        "as_of",
+        "on_demand_usd_hour",
+        "emr_fee_usd_hour",
+        "spot",
+        "spot_by_az",
+        "spot_interruption"
+      ],
+      "additionalProperties": false
+    },
+    "SpotInfo": {
+      "type": "object",
+      "description": "Spot mais barato vigente entre as AZs",
+      "properties": {
+        "usd_hour": {
+          "type": "number",
+          "description": "Preço spot vigente em USD/hora"
+        },
+        "az": {
+          "type": "string",
+          "description": "Nome da AZ na conta coletora"
+        },
+        "az_id": {
+          "type": ["string", "null"],
+          "description": "ID canônico global da AZ"
+        }
+      },
+      "required": ["usd_hour", "az", "az_id"],
+      "additionalProperties": false
+    },
+    "SpotAzStats": {
+      "type": "object",
+      "description": "Estatísticas spot ponderadas pelo tempo de vigência na janela",
+      "properties": {
+        "az": { "type": "string" },
+        "az_id": { "type": ["string", "null"] },
+        "current_usd_hour": { "type": "number" },
+        "window_days": { "type": "integer", "minimum": 1 },
+        "observed_days": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Dias efetivos de histórico observado dentro da janela (permite detectar instâncias recém-lançadas com amostra curta)"
+        },
+        "min_usd_hour": { "type": "number" },
+        "mean_usd_hour": { "type": "number" },
+        "median_usd_hour": { "type": "number" },
+        "p95_usd_hour": { "type": "number" },
+        "max_usd_hour": { "type": "number" },
+        "stddev_usd_hour": { "type": "number", "minimum": 0 },
+        "mean_7d_usd_hour": {
+          "type": "number",
+          "description": "Média ponderada pelo tempo nos últimos min(7, window_days) dias"
+        },
+        "p95_7d_usd_hour": {
+          "type": "number",
+          "description": "Percentil 95 ponderado pelo tempo nos últimos min(7, window_days) dias"
+        },
+        "price_changes": { "type": "integer", "minimum": 0 }
+      },
+      "required": [
+        "az",
+        "az_id",
+        "current_usd_hour",
+        "window_days",
+        "observed_days",
+        "min_usd_hour",
+        "mean_usd_hour",
+        "median_usd_hour",
+        "p95_usd_hour",
+        "max_usd_hour",
+        "stddev_usd_hour",
+        "mean_7d_usd_hour",
+        "p95_7d_usd_hour",
+        "price_changes"
+      ],
+      "additionalProperties": false
+    },
+    "SpotInterruption": {
+      "type": "object",
+      "description": "Dados do Spot Bid Advisor",
+      "properties": {
+        "savings_percent": {
+          "type": ["integer", "null"],
+          "description": "Economia reportada pelo Spot Advisor (%)"
+        },
+        "interruption_rate": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 4,
+          "description": "Faixa de interrupção: 0 (<5%), 1 (5-10%), 2 (10-15%), 3 (15-20%), 4 (>20%)"
+        }
+      },
+      "required": ["savings_percent", "interruption_rate"],
+      "additionalProperties": false
+    },
+    "YarnDefaults": {
+      "type": "object",
+      "description": "Padrões de YARN da coluna Default value da documentação do EMR",
+      "properties": {
+        "nodemanager_memory_mb": { "type": "integer", "minimum": 1 },
+        "scheduler_max_allocation_mb": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "scheduler_min_allocation_mb": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        }
+      },
+      "required": [
+        "nodemanager_memory_mb",
+        "scheduler_max_allocation_mb",
+        "scheduler_min_allocation_mb"
+      ],
+      "additionalProperties": false
+    },
+    "DerivedSpec": {
+      "type": "object",
+      "description": "Razões, overheads e custos unitários calculados sem duplo arredondamento",
+      "properties": {
+        "memory_gb_per_vcpu": { "type": ["number", "null"] },
+        "memory_gb_emr_per_vcpu": { "type": ["number", "null"] },
+        "yarn_memory_gb": { "type": ["number", "null"] },
+        "yarn_memory_gb_per_vcpu": { "type": ["number", "null"] },
+        "yarn_memory_gb_per_core": { "type": ["number", "null"] },
+        "yarn_memory_share_of_hardware": { "type": ["number", "null"] },
+        "os_emr_memory_overhead_gb": { "type": ["number", "null"] },
+        "local_disk_gb_per_vcpu": { "type": ["number", "null"] },
+        "local_disk_gb_per_yarn_gb": {
+          "type": ["number", "null"],
+          "description": "GB de disco local por GB de memória YARN (0 em EBS-only quando YARN é conhecido), útil para dimensionar spill/shuffle do Spark"
+        },
+        "ebs_baseline_mbps_per_vcpu": { "type": ["number", "null"] },
+        "network_baseline_gbps_per_vcpu": { "type": ["number", "null"] },
+        "total_on_demand_usd_hour": { "type": ["number", "null"] },
+        "total_spot_usd_hour": { "type": ["number", "null"] },
+        "total_spot_p95_usd_hour": { "type": ["number", "null"] },
+        "spot_discount_percent": { "type": ["number", "null"] },
+        "spot_volatility_cv": { "type": ["number", "null"] },
+        "spot_trend_7d_vs_30d_ratio": {
+          "type": ["number", "null"],
+          "description": "Razão mean_7d_usd_hour / mean_usd_hour na AZ do spot (>1 indica alta recente; <1 indica queda)"
+        },
+        "spot_az_spread_percent": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "Dispersão percentual do preço spot vigente entre a AZ mais cara e a mais barata (null quando há menos de 2 AZs)"
+        },
+        "total_spot_usd_per_vcpu_hour": { "type": ["number", "null"] },
+        "total_spot_usd_per_core_hour": { "type": ["number", "null"] },
+        "total_spot_usd_per_memory_gb_hour": { "type": ["number", "null"] },
+        "total_spot_usd_per_yarn_gb_hour": { "type": ["number", "null"] },
+        "total_spot_usd_per_normalization_unit_hour": {
+          "type": ["number", "null"]
+        },
+        "total_spot_p95_usd_per_vcpu_hour": { "type": ["number", "null"] },
+        "total_spot_p95_usd_per_core_hour": { "type": ["number", "null"] },
+        "total_spot_p95_usd_per_memory_gb_hour": { "type": ["number", "null"] },
+        "total_spot_p95_usd_per_yarn_gb_hour": { "type": ["number", "null"] },
+        "total_spot_p95_usd_per_normalization_unit_hour": {
+          "type": ["number", "null"]
+        },
+        "total_on_demand_usd_per_vcpu_hour": { "type": ["number", "null"] },
+        "total_on_demand_usd_per_core_hour": { "type": ["number", "null"] },
+        "total_on_demand_usd_per_memory_gb_hour": { "type": ["number", "null"] },
+        "total_on_demand_usd_per_yarn_gb_hour": { "type": ["number", "null"] },
+        "total_on_demand_usd_per_normalization_unit_hour": {
+          "type": ["number", "null"]
+        }
+      },
+      "required": [
+        "memory_gb_per_vcpu",
+        "memory_gb_emr_per_vcpu",
+        "yarn_memory_gb",
+        "yarn_memory_gb_per_vcpu",
+        "yarn_memory_gb_per_core",
+        "yarn_memory_share_of_hardware",
+        "os_emr_memory_overhead_gb",
+        "local_disk_gb_per_vcpu",
+        "local_disk_gb_per_yarn_gb",
+        "ebs_baseline_mbps_per_vcpu",
+        "network_baseline_gbps_per_vcpu",
+        "total_on_demand_usd_hour",
+        "total_spot_usd_hour",
+        "total_spot_p95_usd_hour",
+        "spot_discount_percent",
+        "spot_volatility_cv",
+        "spot_trend_7d_vs_30d_ratio",
+        "spot_az_spread_percent",
+        "total_spot_usd_per_vcpu_hour",
+        "total_spot_usd_per_core_hour",
+        "total_spot_usd_per_memory_gb_hour",
+        "total_spot_usd_per_yarn_gb_hour",
+        "total_spot_usd_per_normalization_unit_hour",
+        "total_spot_p95_usd_per_vcpu_hour",
+        "total_spot_p95_usd_per_core_hour",
+        "total_spot_p95_usd_per_memory_gb_hour",
+        "total_spot_p95_usd_per_yarn_gb_hour",
+        "total_spot_p95_usd_per_normalization_unit_hour",
+        "total_on_demand_usd_per_vcpu_hour",
+        "total_on_demand_usd_per_core_hour",
+        "total_on_demand_usd_per_memory_gb_hour",
+        "total_on_demand_usd_per_yarn_gb_hour",
+        "total_on_demand_usd_per_normalization_unit_hour"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -5,9 +5,15 @@ build/
 dist/
 wheels/
 *.egg-info
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
 
 # Virtual environments
 .venv
 
 # Dados gerados (moram na branch "data", não no código)
-instances_sa-east-1.json
+instances_*.json

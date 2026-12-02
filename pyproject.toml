@@ -1,11 +1,13 @@
 [project]
 name = "aws-emr-instances-sa-east-1"
-version = "0.1.0"
-description = "Catálogo diário das instâncias EMR suportadas em sa-east-1: hardware, preços on-demand e spot por AZ, taxa do EMR e padrões de YARN"
+version = "0.2.0"
+description = "Catálogo diário das instâncias EMR suportadas em sa-east-1: hardware, preços on-demand e spot por AZ, taxa do EMR, padrões de YARN e métricas FinOps"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.12"
 dependencies = [
     "boto3>=1.43.54",
+    "jsonschema>=4.23.0",
     "requests>=2.32.0",
 ]
 
@@ -23,25 +25,65 @@ packages = ["src/emr_instances"]
 [dependency-groups]
 dev = [
     "boto3-stubs[ec2,emr,pricing]>=1.43.54",
-    "mypy>=2.3.0",
-    "pytest>=9.1.1",
-    "ruff>=0.14",
+    "hypothesis>=6.120.0",
+    "mypy>=1.15.0",
+    "pytest>=8.3.0",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.11.0",
+    "types-jsonschema>=4.23.0",
     "types-requests>=2.32.0",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+source = ["emr_instances"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+exclude_also = [
+    "if TYPE_CHECKING:",
+    'if __name__ == "__main__":',
+]
 
 [tool.mypy]
 python_version = "3.12"
 files = ["src", "tests"]
+strict = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unreachable = true
+no_implicit_reexport = true
+
+[[tool.mypy.overrides]]
+module = ["urllib3.*"]
 ignore_missing_imports = true
-disallow_untyped_defs = true
-warn_return_any = true
 
 [tool.ruff]
 target-version = "py312"
 line-length = 88
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+select = [
+    "E",
+    "F",
+    "W",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    "C4",
+    "PT",
+    "RUF",
+    "PERF",
+    "S",
+    "G",
+    "ARG",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101", "ARG001", "ARG005"]
