@@ -1,5 +1,5 @@
 # CI — lint, formatação, type checking strict, schema, receitas jq, wheel e testes com cobertura
-name: CI
+name: CI — Lint, Types & Tests
 
 on:
   push:
