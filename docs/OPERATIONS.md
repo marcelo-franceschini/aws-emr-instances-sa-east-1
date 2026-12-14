@@ -172,7 +172,7 @@ sequenceDiagram
 3. **Configurar o secret no GitHub** (*Settings → Secrets and variables → Actions*):
    - Cadastre `AWS_ROLE_ARN` = `arn:aws:iam::<ACCOUNT_ID>:role/github-emr-instances-collector`.
    - Remova eventuais secrets antigos (`AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY`).
-4. **Disparar manualmente para testar:** *Actions → EMR instances (sa-east-1) → Run workflow*.
+4. **Disparar manualmente para testar:** *Actions → Daily EMR Catalog Sync → Run workflow*.
    - Para coletar São Paulo + N. Virginia juntas (arbitragem multi-região), informe `regions = sa-east-1,us-east-1`.
 
 ### 3.4. Traduzir `az_id` na Sua Conta AWS
